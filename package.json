@@ -16,6 +16,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@huggingface/transformers": "^3.8.1",
     "@prisma/adapter-pg": "^7.0.0",
     "@prisma/client": "^7.0.0",
     "@types/bcrypt": "^6.0.0",
@@ -26,6 +27,7 @@
     "bcrypt": "^6.0.0",
     "bullmq": "^5.64.1",
     "cloudinary": "^2.9.0",
+    "compromise": "^14.21.0",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "express": "^5.1.0",

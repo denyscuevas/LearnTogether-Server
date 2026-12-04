@@ -130,6 +130,30 @@ Include a Bearer token. A successful response contains the course code and
 name, for example `{"code":"COMP-1000","name":"Introduction to Computing"}`.
 Invalid IDs return 400, and IDs that do not match a course return 404.
 
+### AI review highlights
+
+`GET /api/reviews/:userId/highlights` returns up to five single-word highlights
+from the user's most recent 50 review comments. Include a Bearer token and use
+the profile's user ID. For example:
+
+```json
+{"userId":"user-123","highlights":["patient","helpful","supportive"]}
+```
+
+An empty array means no suitable words were found. A missing profile returns
+404; a generation failure returns 500. Highlights are extracted from English
+reviews and ranked locally using Transformers.js and the
+`Xenova/all-MiniLM-L6-v2` model. They are approximate, not a sentiment verdict;
+clauses containing negation are excluded to avoid misleading positive labels.
+Only the first 500 characters of each comment are analyzed. Results are cached
+in Redis for one hour, with cache keys derived from the review contents.
+
+The first request requiring inference downloads model files from Hugging Face;
+subsequent requests reuse the locally cached model. Review text is processed
+locally and is not sent to the model host. Provision model files and a writable
+model cache in advance when the server cannot access the internet. Transformers.js
+requires Node.js 20 or later.
+
 ### Meeting confirmations
 
 Authenticated attendees can confirm a meeting after its `endTime` with

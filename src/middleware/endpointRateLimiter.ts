@@ -6,7 +6,7 @@ import redis from "../services/redis.ts";
 const isDevEnvironment = process.env.NODE_ENV !== 'prod';
 
 // This is the ip limiting middleware, which defines a maximum window of requests for any given ip-email combo
-export const limiter = (window: number, maxRequest: number, message: string) => {
+export const limiter = (window: number, maxRequest: number, message: string, prefix = 'rate_limit:ip:') => {
     // Bypass the limiter in development
     if (isDevEnvironment) return (req: any, res: any, next: any) => next();
 
@@ -18,7 +18,7 @@ export const limiter = (window: number, maxRequest: number, message: string) => 
         store: new RedisStore({
             // @ts-expect-error
             sendCommand: (...args: string[]) => redis.call(...args),
-            prefix: 'rate_limit:ip:',
+            prefix,
         }),
 
         // Using the ipKeyGenerator method to prevent ipv6 workarounds, as there can be multiple addresses compared to ipv4

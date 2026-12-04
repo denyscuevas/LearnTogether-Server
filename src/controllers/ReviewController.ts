@@ -1,6 +1,8 @@
 import express from "express";
+import { createHash } from "node:crypto";
 import prisma from "../config/prismaClient.ts";
 import redis from "../services/redis.ts";
+import { generateReviewHighlights } from "../services/reviewHighlights.ts";
 
 export const createReview = async (req: express.Request, res: express.Response) => {
     try{
@@ -90,3 +92,40 @@ export const getReviews = async (req: express.Request, res: express.Response) =>
         })
     }
 }
+
+export const getReviewHighlights = async (req: express.Request, res: express.Response) => {
+    try {
+        const userId = req.params.userId;
+        if (!userId) {
+            return res.status(400).json({ message: "Missing ID" });
+        }
+
+        const profile = await prisma.profile.findUnique({
+            where: { userId },
+            select: { name: true }
+        });
+        if (!profile) {
+            return res.status(404).json({ message: "Profile not found" });
+        }
+
+        const reviews = await prisma.review.findMany({
+            where: { reviewee_id: userId, comments: { not: null } },
+            select: { comments: true, reviewer: { select: { name: true } } },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: 50
+        });
+        const hash = createHash("sha256").update(JSON.stringify({ profile, reviews })).digest("hex");
+        const cacheKey = `review-highlights:v1:${userId}:${hash}`;
+        const cached = await redis.get(cacheKey);
+        if (cached) {
+            return res.status(200).json({ userId, highlights: JSON.parse(cached) });
+        }
+
+        const highlights = await generateReviewHighlights(reviews, profile.name);
+        await redis.set(cacheKey, JSON.stringify(highlights), "EX", 3600);
+        return res.status(200).json({ userId, highlights });
+    } catch (error) {
+        console.error("Failed to generate review highlights:", error);
+        return res.status(500).json({ message: "Failed to generate review highlights" });
+    }
+};
