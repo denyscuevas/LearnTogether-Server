@@ -41,9 +41,97 @@ model User {
   resetTokens            PasswordResetToken[]
   passwordHistory        PasswordHistory[]
 
+  role             UserRole        @default(USER)
+  status           AccountStatus   @default(ACTIVE)
+  suspendedAt      DateTime?
+  suspensionReason String?
+  reportsFiled     Report[]        @relation("ReportsFiled")
+  reportsReceived  Report[]        @relation("ReportsReceived")
+  reportsResolved  Report[]        @relation("ReportsResolved")
+  adminActions     AdminAuditLog[] @relation("AdminActor")
+  auditTargets     AdminAuditLog[] @relation("AuditTarget")
+
   profile           Profile?
   Message           Message[]
   ThreadParticipant ThreadParticipant[]
+  meetingsCreated   Meeting[]           @relation("MeetingCreator")
+
+  @@index([status])
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum ReportStatus {
+  PENDING
+  RESOLVED
+  DISMISSED
+}
+
+enum ReportReason {
+  HARASSMENT
+  SPAM
+  INAPPROPRIATE_CONTENT
+  FAKE_PROFILE
+  OTHER
+}
+
+enum AdminActionType {
+  USER_SUSPENDED
+  USER_REINSTATED
+  REPORT_RESOLVED
+  REPORT_DISMISSED
+  CONVERSATION_VIEWED
+}
+
+// A report filed by a user against another user
+model Report {
+  id                         String       @id @default(uuid())
+  reporterId                 String
+  reportedUserId             String
+  reason                     ReportReason
+  details                    String?
+  status                     ReportStatus @default(PENDING)
+  resolvedById               String?
+  resolvedAt                 DateTime?
+  resolutionNote             String?
+  shareConversation          Boolean      @default(false)
+  sharedConversationThreadId String?
+  conversationSharedAt       DateTime?
+  createdAt                  DateTime     @default(now())
+
+  reporter                 User    @relation("ReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUser             User    @relation("ReportsReceived", fields: [reportedUserId], references: [id], onDelete: Cascade)
+  resolvedBy               User?   @relation("ReportsResolved", fields: [resolvedById], references: [id], onDelete: SetNull)
+  sharedConversationThread Thread? @relation("SharedConversationReports", fields: [sharedConversationThreadId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([reportedUserId])
+  @@index([sharedConversationThreadId])
+}
+
+// Record of actions taken by admins; rows survive user deletion
+model AdminAuditLog {
+  id           String          @id @default(uuid())
+  adminId      String?
+  action       AdminActionType
+  targetUserId String?
+  reportId     String?
+  note         String?
+  createdAt    DateTime        @default(now())
+
+  admin      User? @relation("AdminActor", fields: [adminId], references: [id], onDelete: SetNull)
+  targetUser User? @relation("AuditTarget", fields: [targetUserId], references: [id], onDelete: SetNull)
+
+  @@index([adminId, createdAt])
+  @@index([targetUserId])
 }
 
 // A refresh token model
@@ -133,6 +221,9 @@ model Profile {
   notificationsReceived Notification[]       @relation("RecipientProfile")
   notificationsSent     Notification[]       @relation("SenderProfile")
 
+  reviewsGiven    Review[] @relation("ReviewsGiven")
+  reviewsReceived Review[] @relation("ReviewsReceived")
+
   @@index([major])
   @@index([yearOfStudy])
   @@index([isTutor])
@@ -146,6 +237,7 @@ model Course {
   name               String
   ProfileTutorCourse ProfileTutorCourse[]
   ProfileTuteeCourse ProfileTuteeCourse[]
+  meetings           Meeting[]
 
   @@index([code])
 }
@@ -209,6 +301,7 @@ model Thread {
   messages          Message[]
   ThreadParticipant ThreadParticipant[]
   ConnectionRequest ConnectionRequest?
+  sharedReports     Report[]            @relation("SharedConversationReports")
 
   @@index([updatedAt])
 }
@@ -304,4 +397,49 @@ model Notification {
 enum NotificationType {
   CONNECTION_REQUEST
   REQUEST_ACCEPTED
+}
+
+model Review {
+  id          String   @id @default(uuid())
+  reviewer_id String
+  reviewee_id String
+  course_id   String
+  rating      Int
+  comments    String?
+  createdAt   DateTime @default(now())
+
+  reviewer Profile @relation("ReviewsGiven", fields: [reviewer_id], references: [userId], onDelete: Cascade)
+  reviewee Profile @relation("ReviewsReceived", fields: [reviewee_id], references: [userId], onDelete: Cascade)
+
+  @@index([reviewer_id])
+  @@index([reviewee_id])
+}
+
+// A tutoring meeting; attendeeIds holds the user IDs of everyone in the meeting
+model Meeting {
+  id          String   @id @default(uuid())
+  creatorId   String
+  courseId    Int
+  attendeeIds String[]
+  startTime   DateTime
+  endTime     DateTime
+  createdAt   DateTime @default(now())
+
+  creator       User                  @relation("MeetingCreator", fields: [creatorId], references: [id], onDelete: Cascade)
+  course        Course                @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  confirmations MeetingConfirmation[]
+
+  @@index([creatorId])
+  @@index([courseId])
+  @@index([startTime])
+}
+
+model MeetingConfirmation {
+  meetingId   String
+  userId      String
+  confirmedAt DateTime @default(now())
+
+  meeting Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+
+  @@id([meetingId, userId])
 }

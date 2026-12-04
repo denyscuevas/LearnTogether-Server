@@ -63,6 +63,7 @@ export const getRecommendedMatches = async (req: Request, res: Response) => {
             // Getting the profile data of user's that are not in the excluded array (don't have current connection requests between them)
             const candidates = await prisma.profile.findMany({
                 where: {
+                    user: {status: "ACTIVE"},
                     userId: {
                         notIn: Array.from(excludedUserIds)
                     }
@@ -79,6 +80,21 @@ export const getRecommendedMatches = async (req: Request, res: Response) => {
                             course: true
                         }
                     }
+                    
+                }
+            });
+            const ratings = await prisma.review.groupBy({
+                by: ["reviewee_id"],
+                where: {
+                    reviewee_id: {
+                        notIn: Array.from(excludedUserIds)
+                    }
+                },
+                _avg: {
+                    rating: true
+                },
+                _count: {
+                    rating: true
                 }
             });
 
@@ -161,9 +177,22 @@ export const getRecommendedMatches = async (req: Request, res: Response) => {
                     score += 30;
                     structuredReasons.commonDetails.push(`Both are ${candidate.major} majors`);
                 }
+                const ratingMap = new Map(
+                    ratings.map(rating => [
+                        rating.reviewee_id,
+                        {
+                            averageRating: rating._avg.rating,
+                            reviewCount: rating._count.rating
+                        }
+                    ])
+                );
+                const rating = ratingMap.get(candidate.userId)
 
                 return {
                     ...candidate,
+                    averageRating: rating?.averageRating,
+                    reviewCount : rating?.reviewCount,
+
                     matchScore: score,
                     matchReasons: structuredReasons
                 };
@@ -193,7 +222,7 @@ export const getRecommendedMatches = async (req: Request, res: Response) => {
             profile: {
                 ...match.profile,
                 onlineStatus: statusMap.get(match.profile.userId),
-            }
+            },
         }))
 
         return res.status(200).json({
@@ -218,7 +247,7 @@ export const getFilteredUsers = async (req: Request, res: Response) => {
         const {major, course, day, startTime, endTime, userType} = req.query;
         const userId = (req as any).user?.id;
 
-        const where: any = {};
+        const where: any = {user: {status: "ACTIVE"}};
 
         // Get the major from the URL
         if (major && major !== 'ALL') {
@@ -306,21 +335,47 @@ export const getFilteredUsers = async (req: Request, res: Response) => {
                     include: {
                         course: true
                     }
-                }
+                },
             },
             orderBy: {
                 name: 'asc'
             }
         });
+        const ratings = await prisma.review.groupBy({
+                by: ["reviewee_id"],
+                where: {
+                    reviewee_id: {
+                        notIn: Array.from(excludedUserIds)
+                    }
+                },
+                _avg: {
+                    rating: true
+                },
+                _count: {
+                    rating: true
+                }
+            }
+        )
 
         const filteredUserIds = filterResults.map(p => p.userId);
         const filteredStatus = await mapOnlineStatus(filteredUserIds);
-        const updatedFilteredProfiles = filterResults.map((filterResult) => ({
-            profile: {
-                ...filterResult,
-                onlineStatus: filteredStatus.get(filterResult.userId)
-            }
-        }))
+        const ratingMap = new Map(
+            ratings.map(rating => [rating.reviewee_id, {
+                averageRating: rating._avg.rating,
+                reviewCount: rating._count.rating
+            }])
+        );
+        const updatedFilteredProfiles = filterResults.map((filterResult) => {
+            const rating = ratingMap.get(filterResult.userId);
+            return {
+                profile: {
+                    ...filterResult,
+                    averageRating: rating?.averageRating,
+                    reviewCount: rating?.reviewCount,
+                    onlineStatus: filteredStatus.get(filterResult.userId)
+                }
+            };
+        });
 
         // Return the filter results
         return res.status(200).json({
