@@ -1,6 +1,7 @@
 // Interface to hold message data
 import prisma from "../config/prismaClient.ts";
 import crypto from 'node:crypto';
+import { hasBlockBetween } from "./block.ts";
 
 export interface Message {
     threadId: string;
@@ -18,6 +19,23 @@ export const createMessage = async (data: Message, tx?: any) => {
     // Check if all required fields are provided
     if (!threadId || !senderId || !content) {
         throw new Error("Invalid message data")
+    }
+
+    // Verify no block exists between senderId and any other participant in the thread
+    const participants = await prismaClient.threadParticipant.findMany({
+        where: { threadId },
+        select: { profileId: true }
+    });
+
+    const otherParticipant = participants.find(
+        (p: { profileId: string }) => p.profileId !== senderId
+    );
+
+    if (otherParticipant) {
+        const isBlocked = await hasBlockBetween(senderId, otherParticipant.profileId);
+        if (isBlocked) {
+            throw new Error("Cannot send message to this user");
+        }
     }
 
     const {cipherText, iv, authTag} = encrypt(content, key)

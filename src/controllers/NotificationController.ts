@@ -1,5 +1,6 @@
 import type {Request, Response} from "express";
 import prisma from "../config/prismaClient.ts";
+import {getBlockedUserIds} from "../services/block.ts";
 
 // Logic for getting a user's notifications
 export const getNotifications = async (req: Request, res: Response) => {
@@ -18,15 +19,21 @@ export const getNotifications = async (req: Request, res: Response) => {
 
         // Indicate if no profile is found
         if (!userProfile) {
-            res.status(404).json({
+            return res.status(404).json({
                 message: "Profile not found"
             });
         }
 
-        // Get the 10 most recent notifications for this user
+        // Get all user IDs blocked by or blocking the current user
+        const blockedUserIds = await getBlockedUserIds(userId);
+
+        // Get the 10 most recent notifications for this user, excluding blocked senders
         const notifications = await prisma.notification.findMany({
             where: {
-                recipientId: userId
+                recipientId: userId,
+                senderId: {
+                    notIn: blockedUserIds
+                }
             },
             orderBy: {
                 createdAt: 'desc'
@@ -42,11 +49,14 @@ export const getNotifications = async (req: Request, res: Response) => {
             }
         });
 
-        // Get the number of unread notifications
+        // Get the number of unread notifications, excluding blocked senders
         const unreadCount = await prisma.notification.count({
             where: {
                 recipientId: userId,
-                isRead: false
+                isRead: false,
+                senderId: {
+                    notIn: blockedUserIds
+                }
             }
         });
 

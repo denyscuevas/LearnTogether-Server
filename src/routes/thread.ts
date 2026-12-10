@@ -2,6 +2,7 @@ import express from 'express';
 import {body, param} from 'express-validator';
 import {requireAuth} from "../middleware/verifyUserMiddleware.ts";
 import {createThread, getMessages, getThreads} from "../controllers/MessagingController.ts";
+import prisma from '../config/prismaClient.ts';
 
 const router = express.Router();
 

@@ -1,7 +1,9 @@
 import {getSocketServer} from "./socket.ts";
 import {getSocket} from "./redisSocketService.ts";
+import {hasBlockBetween} from "../services/block.ts";
 
 export interface Notification  {
+    senderId?: string,
     receiverId: string,
     name?: string,
     profilePicture?: string,
@@ -11,6 +13,11 @@ export interface Notification  {
 }
 
 export const sendNotification = async (notification: Notification) => {
+    // Guard if a block exists between sender and receiver
+    if (notification.senderId && await hasBlockBetween(notification.senderId, notification.receiverId)) {
+        return;
+    }
+
     // Get the socket server
     const ioServer = getSocketServer()
 
