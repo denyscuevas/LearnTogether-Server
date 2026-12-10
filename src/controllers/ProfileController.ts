@@ -2,6 +2,7 @@ import express from "express";
 import prisma from "../config/prismaClient.ts";
 import redis from "../services/redis.ts";
 import {deleteFromCloudinary, uploadToCloudinary} from "../utils/cloudinary.ts";
+import {hasBlockBetween} from "../services/block.ts";
 
 // Logic to create a new user profile
 export const createProfile = async (req: express.Request, res: express.Response) => {
@@ -164,6 +165,16 @@ export const getProfile = async (req: express.Request, res: express.Response) =>
 
         // Checking if the user is viewing their own profile
         const isSelf = viewerId === intendedId;
+
+        // Block lookup in either direction before checking cache or DB
+        if (viewerId && !isSelf) {
+            const blocked = await hasBlockBetween(viewerId, intendedId);
+            if (blocked) {
+                return res.status(404).json({
+                    message: "Profile not found"
+                });
+            }
+        }
 
         // Creating the Redis cache key depending on if the user is viewing their own profile or someone elses
         const profileCacheKey = isSelf ? `profile:private:${intendedId}` : `profile:public:${intendedId}`;

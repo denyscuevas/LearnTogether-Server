@@ -1,9 +1,25 @@
 import express from 'express';
 import {Server} from "socket.io"
 import jwt from "jsonwebtoken";
+import prisma from "../config/prismaClient.ts";
 import {createMessage} from "../services/message.ts";
+import {hasBlockBetween} from "../services/block.ts";
 import {isSuspended} from "../services/accountStatus.ts";
 import {deleteOnlineStatus, deleteSocket, setOnlineStatus, setSocket} from "./redisSocketService.ts";
+
+async function threadHasBlock(threadId: string, userId: string): Promise<boolean> {
+    if (!threadId || !userId) return false;
+
+    const participants = await prisma.threadParticipant.findMany({
+        where: { threadId },
+        select: { profileId: true }
+    });
+
+    const other = participants.find(p => p.profileId !== userId);
+    if (!other) return false;
+
+    return await hasBlockBetween(userId, other.profileId);
+}
 
 // The socket server runs withing this function
 export function startSocketServer(ioServer: Server) {
@@ -46,9 +62,14 @@ export function startSocketServer(ioServer: Server) {
         setOnlineStatus(socket.data.userId).then(() => console.log('User online status set to true'))
 
         // Join a room. Emitted when a user enters a thread
-        socket.on('join_room', roomId => {
-            socket.join(roomId)
-            console.log('User joined room:', roomId)
+        socket.on('join_room', async roomId => {
+            try {
+                if (await threadHasBlock(roomId, userId)) return;
+                socket.join(roomId)
+                console.log('User joined room:', roomId)
+            } catch (e) {
+                console.error("Join room block check failed:", e);
+            }
         })
 
         // Leave a room. Emitted when a user leaves a thread
@@ -58,14 +79,26 @@ export function startSocketServer(ioServer: Server) {
         })
 
         // Emitted when a user starts typing. Used for typing indicators on the frontend
-        socket.on('typing', threadId => {
-            ioServer.to(threadId).emit('incoming_typing', {threadId, userId})
+        socket.on('typing', async threadId => {
+            try {
+                if (await threadHasBlock(threadId, userId)) return;
+                ioServer.to(threadId).emit('incoming_typing', {threadId, userId})
+            } catch (e) {
+                console.error("Typing block check failed:", e);
+            }
         })
 
         // Sends a message to clients in the room
         socket.on('send_message', async data => {
             try {
                 console.log("DATA", data.threadId, userId, data.content)
+                if (!data?.threadId || !data?.content) return;
+
+                if (await threadHasBlock(data.threadId, userId)) {
+                    socket.emit('message_error', "Cannot send message to this user.");
+                    return;
+                }
+
                 // Create a new message in the db with the data provided by the client
                 const message = await createMessage(
                     {

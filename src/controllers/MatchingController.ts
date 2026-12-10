@@ -3,6 +3,7 @@ import type {Request, Response} from "express";
 import {formatTime, timeToMinutes} from "../utils/formatDateTime.ts";
 import redis from "../services/redis.ts";
 import {mapOnlineStatus} from "../utils/getOnlineStatus.ts";
+import {getBlockedUserIds} from "../services/block.ts";
 
 // Get today's day
 const today = new Date().toLocaleDateString('en-US', {weekday: 'short'}).toUpperCase();
@@ -13,6 +14,8 @@ export const getRecommendedMatches = async (req: Request, res: Response) => {
     try {
         const userId = (req as any).user?.id;
         const cacheKey = `recommendation:${userId}`;
+        const blockedUserIds = userId ? await getBlockedUserIds(userId) : [];
+        const blockedSet = new Set(blockedUserIds);
 
         // Lookup the user's cache for any existing recommendations to read from
         const cachedData = await redis.get(cacheKey);
@@ -41,7 +44,7 @@ export const getRecommendedMatches = async (req: Request, res: Response) => {
             const isTutorCourses = myProfile.tutorCourses.map(c => c.courseId);
             const isTuteeCourses = myProfile.tuteeCourses.map(c => c.courseId);
 
-            // Ensuring that user's that have existing connection requests are not shown since they are already aware
+            // Ensuring that user's that have existing connection requests or blocks are not shown
             const existingRequests = await prisma.connectionRequest.findMany({
                 where: {
                     OR: [{senderId: userId},
@@ -56,11 +59,12 @@ export const getRecommendedMatches = async (req: Request, res: Response) => {
             // Creating a set of all the IDs in order to remove duplicates
             const excludedUserIds = new Set([
                 userId,
+                ...blockedUserIds,
                 ...existingRequests.map(r => r.senderId),
                 ...existingRequests.map(r => r.receiverId)
             ]);
 
-            // Getting the profile data of user's that are not in the excluded array (don't have current connection requests between them)
+            // Getting the profile data of user's that are not in the excluded array (don't have current connection requests or blocks between them)
             const candidates = await prisma.profile.findMany({
                 where: {
                     user: {status: "ACTIVE"},
@@ -136,19 +140,6 @@ export const getRecommendedMatches = async (req: Request, res: Response) => {
 
                     // If there is an overlap, award the points, and if they have availability today, then award bonus points for instant connection opportunity
                     if (overlap) {
-                        // let overlapPoints = 40;
-                        //
-                        // if (theirTime.day === today) {
-                        //     overlapPoints += 20;
-                        //     structuredReasons.availabilityOverlap.push(`Available TODAY: ${formatTime(Math.max(theirTime.startMin, overlap.startMin))} - ${formatTime(Math.min(theirTime.endMin, overlap.endMin))}`);
-                        // } else {
-                        //     const start = formatTime(Math.max(theirTime.startMin, overlap.startMin));
-                        //     const end = formatTime(Math.min(theirTime.endMin, overlap.endMin));
-                        //     structuredReasons.availabilityOverlap.push(`${theirTime.day}: ${start} - ${end}`);
-                        // }
-                        //
-                        // score += overlapPoints;
-
                         const windowStart = Math.max(theirTime.startMin, overlap.startMin);
                         const windowEnd = Math.min(theirTime.endMin, overlap.endMin);
 
@@ -213,11 +204,16 @@ export const getRecommendedMatches = async (req: Request, res: Response) => {
             matches = topMatches;
         }
 
-        const userIds = matches.map((match: { profile: { userId: any; }; }) => match.profile.userId);
+        // Filter out blocked users even when reading from the 30-minute Redis cache
+        const visibleMatches = matches.filter(
+            (match: { profile: { userId: string } }) => !blockedSet.has(match.profile.userId)
+        );
+
+        const userIds = visibleMatches.map((match: { profile: { userId: any; }; }) => match.profile.userId);
         const statusMap = await mapOnlineStatus(userIds)
 
         // Add the online status to each match
-        const mappedMatches = matches.map((match: { profile: { userId: string; }; }, index: any) => ({
+        const mappedMatches = visibleMatches.map((match: { profile: { userId: string; }; }, index: any) => ({
             ...match,
             profile: {
                 ...match.profile,
@@ -308,9 +304,12 @@ export const getFilteredUsers = async (req: Request, res: Response) => {
             }
         });
 
+        const blockedUserIds = userId ? await getBlockedUserIds(userId) : [];
+
         // Remove duplicates
         const excludedUserIds = new Set([
             userId,
+            ...blockedUserIds,
             ...existingRequests.flatMap(r => [r.senderId, r.receiverId])
         ]);
 

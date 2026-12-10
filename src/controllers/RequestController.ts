@@ -6,8 +6,10 @@ import { decrypt } from "../services/message.ts";
 import redis from "../services/redis.ts";
 import notifications from "../routes/notifications.ts";
 import {sendNotification} from "../socket-server/notifications.ts";
+import {hasBlockBetween, getBlockedUserIds} from "../services/block.ts";
 
 export interface Notification  {
+    senderId?: string,
     receiverId: string,
     name?: string,
     profilePicture?: string,
@@ -42,6 +44,14 @@ export const sendConnectionRequest = async (req: Request, res: Response) => {
         if (senderId === receiverId) {
             return res.status(400).json({
                 message: "You cannot request yourself"
+            });
+        }
+
+        // Prevent connection requests if a block exists in either direction
+        const isBlocked = await hasBlockBetween(senderId, receiverId);
+        if (isBlocked) {
+            return res.status(404).json({
+                message: "User not found"
             });
         }
 
@@ -134,6 +144,7 @@ export const sendConnectionRequest = async (req: Request, res: Response) => {
 
             // Create the notification object
             const notificationToSend: Notification = {
+                senderId: senderId,
                 receiverId: receiverProfile.userId,
                 name: receiverProfile.name,
                 profilePicture: receiverProfile.profilePicture || "",
@@ -192,6 +203,16 @@ export const acceptConnectionRequest = async (req: Request, res: Response) => {
             return res.status(403).json({
                 message: "You are not authorized to accept this request"
             });
+        }
+
+        // Prevent accepting a request if a block exists in either direction
+        if (userId) {
+            const isBlocked = await hasBlockBetween(userId, connectionRequest.senderId);
+            if (isBlocked) {
+                return res.status(404).json({
+                    message: "Request not found"
+                });
+            }
         }
 
         // PENDING is the only status that a live request can have
@@ -261,6 +282,7 @@ export const acceptConnectionRequest = async (req: Request, res: Response) => {
 
             // Create the notification object
             const notificationToSend: Notification = {
+                senderId: receiverProfile.userId,
                 receiverId: senderProfile.userId,
                 name: receiverProfile.name,
                 profilePicture: receiverProfile.profilePicture || "",
@@ -317,6 +339,16 @@ export const rejectConnectionRequest = async (req: Request, res: Response) => {
             return res.status(403).json({
                 message: "You are not authorized to decline this request"
             });
+        }
+
+        // Prevent rejecting/modifying a request if a block exists in either direction
+        if (userId) {
+            const isBlocked = await hasBlockBetween(userId, connectionRequest.senderId);
+            if (isBlocked) {
+                return res.status(404).json({
+                    message: "Request not found"
+                });
+            }
         }
 
         // Deleting the Thread and ConnectionRequest records to reflect the rejection
@@ -425,15 +457,24 @@ export const getConnectionRequests = async (req: Request, res: Response) => {
         //Get the user's id and their cache key
         const userId = (req as any).user?.id;
         const cacheKey = `user:${userId}:requests`;
+        const blockedUserIds = userId ? await getBlockedUserIds(userId) : [];
+        const blockedSet = new Set(blockedUserIds);
 
         // Get the data in redis with their cache key
         const cachedData = await redis.get(cacheKey);
 
-        // If the cache contains the requests, early return with the data
+        // If the cache contains the requests, filter blocked senders and early return
         if (cachedData) {
+            const cachedRequests = JSON.parse(cachedData);
+            const visibleRequests = cachedRequests.filter(
+                (r: { senderId?: string; sender?: { id?: string; userId?: string } }) => {
+                    const sender = r.senderId ?? r.sender?.userId ?? r.sender?.id;
+                    return sender ? !blockedSet.has(sender) : true;
+                }
+            );
             return res.status(200).json({
                 message: "Requests fetched successfully",
-                requests: JSON.parse(cachedData)
+                requests: visibleRequests
             });
         }
 
@@ -441,7 +482,10 @@ export const getConnectionRequests = async (req: Request, res: Response) => {
         const pendingRequests = await prisma.connectionRequest.findMany({
             where: {
                 receiverId: userId,
-                status: 'PENDING'
+                status: 'PENDING',
+                senderId: {
+                    notIn: blockedUserIds
+                }
             },
             include: {
                 sender: true,
